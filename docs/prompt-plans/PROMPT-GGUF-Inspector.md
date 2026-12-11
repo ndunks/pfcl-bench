@@ -1,20 +1,20 @@
-# Agentic Engineering Task: Build a Complete GGUF Inspector for PFCL
+# Build a GGUF Inspector
 
-## 1. Role
+## Role
 
-Act as a senior systems programmer specializing in C17, binary file formats, model architecture metadata, and low-level AI inference infrastructure.
+Act as a senior systems programmer specializing in C17, binary file formats, AI LLM model architecture metadata, and low-level AI inference infrastructure.
 
-Your task is to design, implement, test, and document a complete GGUF inspection tool for **PFCL (Pure Function Call Leaderboard)**.
+Your task is to design, implement, test, and document a complete GGUF inspection tool for **PFCL (Pure Function Call Leaderboard) Benchmark Tools**.
 
 Do not merely provide recommendations or example snippets. Work directly in the repository, inspect the existing codebase, implement the solution, build it, run tests, fix errors, and deliver a working application.
 
 Make reasonable engineering decisions independently. Do not stop to ask for approval for ordinary implementation details.
 
-## 2. Project Context
+## Project Context
 
-PFCL (Pure Function Call Leaderboard) benchmarks small language models, particularly models running on constrained hardware such as CPU-only machines with 4 GB RAM.
+PFCL-Bench small language models, particularly models running on constrained hardware such as CPU-only machines with 4 GB RAM.
 
-The GGUF inspector is the first component of PFCL. It must inspect model files without loading model weights into inference memory.
+The GGUF inspector is the first component of PFCL that will be built. It must inspect model files without loading the whole model weights into inference memory.
 
 The inspector will eventually provide metadata to other PFCL components:
 
@@ -29,7 +29,7 @@ The inspector will eventually provide metadata to other PFCL components:
 
 The inspector must be useful independently of the benchmark runner.
 
-## 3. Technology and Constraints
+## Technology and Constraints
 
 ### Required technology
 
@@ -37,46 +37,22 @@ The inspector must be useful independently of the benchmark runner.
 - Compiler: Clang or GCC.
 - Build system: CMake.
 - Build generator: Ninja-compatible.
-- Dependency: GGUF/GGML API from the repository's `llama.cpp` submodule.
+- Dependency: GGUF/GGML API from the repository's `llama.cpp` submodule (`third_party/llama.cpp`).
 - Output: JSON and human-readable terminal output.
 - Platform priority: Linux first, with portable design where practical.
 
 ### Important constraints
 
-1. Do not load model tensor weights into memory.
-2. Use the official GGUF API (`gguf.h`) rather than implementing a custom GGUF parser.
-3. Do not require Python, Node.js, or other scripting runtimes.
-4. Do not use CGO.
-5. Keep the inspector independent from the inference runner.
-6. Do not assume a particular model architecture.
-7. Do not assume that metadata is trustworthy.
-8. Avoid unnecessary dependencies.
-9. Do not silently discard unknown metadata.
-10. Do not fabricate information when metadata is missing.
+- Do not load model tensor weights into memory.
+- Use the official GGUF API (`gguf.h`) rather than implementing a custom GGUF parser.
+- Keep the inspector independent from the inference runner.
+- Do not assume a particular model architecture.
+- Avoid unnecessary dependencies.
+- Do not silently discard unknown metadata.
 
-Use `gguf_init_from_file()` with `no_alloc = true` where supported by the pinned GGML version. Confirm the actual ownership and cleanup requirements from the checked-out headers and implementation.
+Use `gguf_init_from_file()` with `no_alloc = true` where supported by the pinned GGML version. 
 
-## 4. First: Inspect the Existing Repository
-
-Before implementation:
-
-1. Examine the repository structure.
-2. Inspect `.gitmodules` and determine the current `llama.cpp` submodule state.
-3. Inspect the actual checked-out `gguf.h`, `ggml.h`, and related implementation.
-4. Identify the available GGUF API functions and their exact signatures.
-5. Inspect the upstream CMake targets and include directories.
-6. Determine the minimum supported compiler and C standard.
-7. Identify existing conventions, naming, and error-handling patterns.
-
-Do not rely on API signatures from memory or outdated documentation.
-
-If the submodule is missing, report that clearly and implement the project configuration so it can be initialized using:
-
-`git submodule update --init --recursive`
-
-Do not silently substitute a custom GGUF parser.
-
-## 5. Application Interface
+## Application Interface
 
 Create an executable named `pfcl-inspect`.
 
@@ -85,13 +61,13 @@ Expected CLI:
 ```bash
 pfcl-inspect inspect model.gguf
 
+pfcl-inspect inspect model.gguf --summary
+
 pfcl-inspect inspect model.gguf --format json
 
 pfcl-inspect inspect model.gguf --format pretty
 
 pfcl-inspect inspect model.gguf --output model-info.json
-
-pfcl-inspect inspect model.gguf --summary
 
 pfcl-inspect inspect model.gguf --tensors
 
@@ -124,8 +100,6 @@ Define sensible combinations and document them.
 
 Default behavior should produce a useful human-readable summary.
 
-JSON output must be machine-readable, deterministic, and suitable for consumption by the PFCL Go CLI.
-
 Errors should go to stderr. Successful JSON output should contain only JSON on stdout unless an output file is specified.
 
 Use meaningful exit codes. At minimum distinguish:
@@ -137,20 +111,18 @@ Use meaningful exit codes. At minimum distinguish:
 - Unsupported or incomplete metadata.
 - Internal failure.
 
-## 6. Inspection Requirements
+## Inspection Requirements
 
 Implement the following inspection modules.
 
-### 6.1 File Information
+### File Information
 
 Extract:
 
 - Original file path.
 - File name.
 - File size in bytes.
-- File size in human-readable units.
 - File modification time when available.
-- File readability.
 - GGUF version.
 - Metadata key count.
 - Tensor count.
@@ -163,7 +135,7 @@ Inspect metadata related to split files, including relevant `split.*` keys if pr
 
 Do not claim the entire model is available merely because one shard can be parsed.
 
-### 6.2 General Model Metadata
+### General Model Metadata
 
 Inspect relevant `general.*` metadata, including:
 
@@ -194,7 +166,7 @@ Not every key exists in every model. Extract keys dynamically where appropriate 
 
 Preserve unknown metadata.
 
-### 6.3 Architecture Metadata
+### Architecture Metadata
 
 Identify the architecture using `general.architecture`.
 
@@ -237,7 +209,7 @@ Do not hardcode architecture-specific assumptions into a universal parser.
 
 Use metadata types and architecture definitions from the actual GGUF specification and GGML headers.
 
-### 6.4 Parameter Count
+### Parameter Count
 
 Calculate the total parameter count from tensor dimensions where feasible.
 
@@ -261,7 +233,7 @@ Do not assume that tensor element count is always equivalent to the model's logi
 
 Use 64-bit or wider safe arithmetic and detect overflow.
 
-### 6.5 Quantization Information
+### Quantization Information
 
 Extract:
 
@@ -290,7 +262,7 @@ Do not label a model Q4_K_M solely because its filename contains that string.
 
 Use actual tensor types and metadata.
 
-### 6.6 Tensor Inspection
+### Tensor Inspection
 
 For every tensor, extract:
 
@@ -319,7 +291,7 @@ Examples of recognizable tensor naming patterns:
 
 Unknown tensor names must remain available in the raw output.
 
-### 6.7 Tokenizer Information
+### Tokenizer Information
 
 Inspect tokenizer-related metadata dynamically.
 
@@ -359,7 +331,7 @@ Provide an optional detailed mode for tokenizer metadata.
 
 Important: Reading tokenizer metadata is not equivalent to testing actual tokenization. Make that limitation explicit in the report.
 
-### 6.8 Chat Template Inspection
+### Chat Template Inspection
 
 Extract the complete `tokenizer.chat_template` value when present.
 
@@ -382,7 +354,7 @@ Detect potential indicators for:
 - Tool result messages.
 - Assistant analysis/reasoning.
 - Final-answer channels.
-- Thinking configuration.
+- Thinking configuration and modes.
 - JSON output.
 - Constrained output.
 
@@ -436,7 +408,7 @@ The protocol hint must be conservative and supported by recognizable evidence.
 
 Avoid claiming that a model has native tool-calling capability based only on the existence of a chat template.
 
-### 6.10 Model Integrity and Structural Verification
+### Model Integrity and Structural Verification
 
 Implement a structural verification mode.
 
@@ -515,7 +487,7 @@ For very large arrays, provide explicit options to include or omit their values 
 
 Unknown keys and unknown future metadata must remain inspectable.
 
-## 8. JSON Output Schema
+## JSON Output Schema
 
 Design a versioned, documented JSON schema.
 
@@ -566,7 +538,7 @@ Document the schema in:
 
 Include at least one realistic example output.
 
-## 9. Internal Architecture
+## Internal Architecture
 
 Keep the implementation modular.
 
@@ -622,7 +594,7 @@ Do not expose GGUF internal structures throughout the entire application unneces
 
 All allocated resources must have clear ownership and cleanup paths.
 
-## 10. Security and Robustness
+## Security and Robustness
 
 Treat every GGUF file as untrusted input.
 
@@ -656,7 +628,7 @@ Add configurable limits where appropriate, but make sure limits are documented a
 
 Consider fuzz testing the inspector with malformed and randomly generated GGUF inputs.
 
-## 11. Build System
+## Build System
 
 Integrate the inspector into the root CMake project.
 
@@ -697,7 +669,7 @@ Use real GGUF files if available.
 
 Support configurable test fixture paths, for example:
 
-`PFCL_TEST_MODEL=/path/to/model.gguf`
+`PFCL_MODEL=./models/model.gguf`
 
 Do not require users to download large models just to run the normal test suite.
 
@@ -711,152 +683,6 @@ If no real model is available, tests should still cover:
 - Truncated files.
 - Malformed metadata where practical.
 
-### Sanitizers
+## Documentation
 
-Test with:
-
-- AddressSanitizer.
-- UndefinedBehaviorSanitizer.
-
-### Fuzzing
-
-Where practical, add a fuzzing target for the inspector's input boundary.
-
-Do not require fuzzing infrastructure for a normal build.
-
-## 13. Documentation
-
-Create:
-
-- `README.md`
-- `docs/architecture.md`
-- `docs/gguf-inspection-schema.md`
-- `docs/metadata-reference.md`
-- `docs/security.md`
-- `docs/limitations.md`
-
-Document:
-
-- Build instructions.
-- Usage examples.
-- JSON output.
-- Supported metadata types.
-- Architecture extraction behavior.
-- Quantization interpretation.
-- Memory behavior.
-- Split GGUF limitations.
-- Static capability detection limitations.
-- What the inspector does not verify.
-- How to run tests.
-
-Clearly explain that static inspection does not prove runtime inference, tokenization, thinking, or function-calling capability.
-
-## 14. Performance Requirements
-
-The primary goal is lightweight inspection.
-
-- Do not allocate model weights.
-- Avoid unnecessary copies of large metadata arrays.
-- Avoid reading tensor payloads during ordinary inspection.
-- Avoid loading the entire file into memory.
-- Stream JSON output where practical.
-- Use efficient data structures for metadata and tensor summaries.
-
-Measure and report:
-
-- Inspection duration.
-- Process peak RSS if practical.
-- File size.
-- Whether tensor payloads were loaded.
-
-Do not claim constant-memory behavior if metadata or tensor descriptors are retained in memory.
-
-## 15. Implementation Workflow
-
-Work autonomously using the following phases.
-
-### Phase 1 — Repository reconnaissance
-
-Inspect actual source files and APIs. Write down relevant GGUF functions and build targets.
-
-### Phase 2 — Architecture and schema
-
-Design the internal data structures and JSON schema before implementing all modules.
-
-### Phase 3 — Minimal working inspector
-
-Implement:
-
-- CLI.
-- GGUF initialization.
-- Basic file information.
-- GGUF version.
-- Metadata enumeration.
-- Tensor enumeration.
-- JSON output.
-
-Build and run it.
-
-### Phase 4 — Complete extraction
-
-Implement architecture, parameter, quantization, tokenizer, template, and capability inspection.
-
-### Phase 5 — Verification and robustness
-
-Implement structural checks, safe arithmetic, defensive parsing, and error handling.
-
-### Phase 6 — Tests and documentation
-
-Add automated tests, sanitizer support, and documentation.
-
-### Phase 7 — Final validation
-
-Run a clean build and test suite.
-
-If a real GGUF fixture is available, inspect it and validate the output.
-
-Fix all compilation errors, warnings that indicate real defects, failing tests, and memory-safety issues.
-
-## 16. Definition of Done
-
-The task is complete only when:
-
-- [ ] `pfcl-inspect` builds successfully.
-- [ ] It uses the official GGUF API.
-- [ ] It does not load model weights.
-- [ ] It extracts generic GGUF metadata.
-- [ ] It extracts tensor descriptors and quantization statistics.
-- [ ] It extracts architecture-specific metadata.
-- [ ] It extracts tokenizer information.
-- [ ] It extracts chat templates.
-- [ ] It detects tool-calling and thinking-related template clues conservatively.
-- [ ] It distinguishes static detection from runtime verification.
-- [ ] It supports JSON and terminal output.
-- [ ] It has deterministic JSON output.
-- [ ] It handles malformed input without crashing.
-- [ ] It detects arithmetic overflow.
-- [ ] It has automated tests.
-- [ ] It has documentation.
-- [ ] It builds and tests without requiring Python.
-- [ ] It has a clear limitations document.
-
-## 17. Final Agent Report
-
-When finished, provide:
-
-1. Summary of implemented functionality.
-2. Final repository structure.
-3. Important design decisions.
-4. Build commands.
-5. Test commands and results.
-6. Example CLI usage.
-7. Example JSON output.
-8. Known limitations.
-9. Remaining TODOs.
-10. Confirmation that model weights were not loaded during inspection.
-
-Do not report a test as passing unless you actually ran it.
-
-Do not claim full GGUF integrity verification unless the implementation actually verifies tensor payloads.
-
-Prioritize correctness, maintainability, and trustworthy output over implementing speculative features.
+- Update or create related markdown files if necessary.
