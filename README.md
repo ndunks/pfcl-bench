@@ -176,6 +176,7 @@ PFCL is under active development. The architecture and specifications are being 
 |---|---|
 | Project architecture | In development |
 | GGUF Inspector | Available (`pfcl-inspect`) |
+| GGUF hash generation and verification | Available (`pfcl-hash`) |
 | Benchmark dataset specification | Planned |
 | Native benchmark runner | Planned |
 | Tool-call validation | Planned |
@@ -235,6 +236,17 @@ Run the GGUF inspector without loading model weights into inference memory:
 ```
 
 See [docs/gguf-inspection-schema.md](docs/gguf-inspection-schema.md) for output semantics, integrity limitations, option combinations, and the versioned JSON schema.
+
+Generate tensor and model hashes, export structured results, or verify them against a manifest:
+
+```bash
+./build/pfcl-hash models/model.gguf --sha256
+./build/pfcl-hash models/model.gguf --all --no-layer --format json
+./build/pfcl-hash models/model.gguf --sha256 --outfile model-hash.json
+./build/pfcl-hash models/model.gguf --check model-manifest.txt --outfile verification.json
+```
+
+`--format` accepts `pretty` or `json`, and `--outfile` writes to a file instead of stdout. As with `pfcl-inspect`, a `.json` output filename selects JSON unless `--format` is explicit. The PFCL CLI uses the pinned llama.cpp GGUF and hash libraries while keeping its argument parsing and JSON schema under PFCL control.
 
 Run tests (a small real GGUF fixture is generated through the GGML writer):
 

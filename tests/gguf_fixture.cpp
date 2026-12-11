@@ -2,18 +2,24 @@
 #include "gguf.h"
 
 #include <cstdio>
+#include <cstring>
 
 int main(int argc, char ** argv) {
-    if (argc != 2) {
+    if (argc != 2 && (argc != 3 || std::strcmp(argv[2], "--metadata-variant") != 0)) {
         return 2;
     }
+    const bool metadata_variant = argc == 3;
 
     struct gguf_context * gguf = gguf_init_empty();
     if (gguf == nullptr) {
         return 3;
     }
     gguf_set_val_str(gguf, "general.architecture", "testarch");
-    gguf_set_val_str(gguf, "general.name", "PFCL Tiny Fixture");
+    gguf_set_val_str(gguf, "general.name",
+        metadata_variant ? "PFCL Metadata Variant" : "PFCL Tiny Fixture");
+    if (metadata_variant) {
+        gguf_set_val_str(gguf, "vendor.fixture.metadata_variant", "different metadata");
+    }
     gguf_set_val_str(gguf, "general.license.name", "CC0-1.0");
     gguf_set_val_u64(gguf, "general.parameter_count", 24);
     gguf_set_val_u32(gguf, "general.file_type", 1);

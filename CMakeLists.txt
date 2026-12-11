@@ -54,10 +54,28 @@ target_link_libraries(pfcl-inspect PRIVATE
     ggml
 )
 
+# PFCL-owned hash CLI using llama.cpp's pinned GGUF and hash libraries.
+add_executable(pfcl-hash
+    core/src/hash/main.cpp
+)
+
+target_link_libraries(pfcl-hash PRIVATE
+    vendor::hash
+    ggml
+    ${CMAKE_THREAD_LIBS_INIT}
+)
+target_compile_features(pfcl-hash PRIVATE cxx_std_17)
+target_compile_options(pfcl-hash PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+)
+
 option(PFCL_SANITIZERS "Build PFCL targets with address and undefined behavior sanitizers" OFF)
 if(PFCL_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(pfcl-inspect PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(pfcl-inspect PRIVATE -fsanitize=address,undefined)
+    target_compile_options(pfcl-hash PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(pfcl-hash PRIVATE -fsanitize=address,undefined)
 endif()
 
 include(CTest)
@@ -79,6 +97,34 @@ if(BUILD_TESTING)
     add_test(NAME gguf-fixture
         COMMAND pfcl-gguf-fixture "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf")
     set_tests_properties(gguf-fixture PROPERTIES FIXTURES_SETUP PFCL_GGUF)
+    add_test(NAME gguf-fixture-metadata
+        COMMAND pfcl-gguf-fixture "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test-metadata.gguf"
+            --metadata-variant)
+    set_tests_properties(gguf-fixture-metadata PROPERTIES FIXTURES_SETUP PFCL_GGUF)
+    add_test(NAME hash-sha256
+        COMMAND pfcl-hash --sha256 "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf")
+    set_tests_properties(hash-sha256 PROPERTIES FIXTURES_REQUIRED PFCL_GGUF)
+    add_test(NAME hash-json
+        COMMAND pfcl-hash "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf" --sha256
+            --outfile "${CMAKE_CURRENT_BINARY_DIR}/pfcl-hash.json")
+    set_tests_properties(hash-json PROPERTIES FIXTURES_REQUIRED PFCL_GGUF FIXTURES_SETUP PFCL_HASH_JSON)
+    add_test(NAME hash-json-verify
+        COMMAND ${CMAKE_COMMAND}
+            -DJSON_FILE=${CMAKE_CURRENT_BINARY_DIR}/pfcl-hash.json
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_hash_json.cmake)
+    set_tests_properties(hash-json-verify PROPERTIES FIXTURES_REQUIRED PFCL_HASH_JSON)
+    add_test(NAME hash-metadata-identity
+        COMMAND ${CMAKE_COMMAND}
+            -DHASH_TOOL=$<TARGET_FILE:pfcl-hash>
+            -DINSPECTOR=$<TARGET_FILE:pfcl-inspect>
+            -DMODEL_A=${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf
+            -DMODEL_B=${CMAKE_CURRENT_BINARY_DIR}/pfcl-test-metadata.gguf
+            -DHASH_A=${CMAKE_CURRENT_BINARY_DIR}/pfcl-hash-baseline.json
+            -DHASH_B=${CMAKE_CURRENT_BINARY_DIR}/pfcl-hash-metadata.json
+            -DINSPECT_A=${CMAKE_CURRENT_BINARY_DIR}/pfcl-inspect-baseline.json
+            -DINSPECT_B=${CMAKE_CURRENT_BINARY_DIR}/pfcl-inspect-metadata.json
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_hash_metadata_identity.cmake)
+    set_tests_properties(hash-metadata-identity PROPERTIES FIXTURES_REQUIRED PFCL_GGUF)
     add_test(NAME inspector-json
         COMMAND pfcl-inspect "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf"
             --format json --tensors --tokenizer --template --capabilities
