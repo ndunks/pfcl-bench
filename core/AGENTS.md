@@ -5,16 +5,13 @@ The native core is responsible for performance-sensitive and low-level operation
 - GGUF inspection.
 - Model loading and unloading.
 - Tokenization.
-- Prompt rendering where supported.
 - Token generation.
-- Tool-call execution orchestration where appropriate.
 - CPU and memory profiling.
 - Optional GPU profiling.
 - Raw benchmark event collection.
 - Native execution result generation.
 
 The native core must not implement leaderboard business logic, web API endpoints, or frontend behavior.
-
 
 ## GGUF inspection
 
@@ -53,7 +50,7 @@ Benchmark correctness is more important than implementation convenience.
 
 ### Metrics
 
-Preserve individual measurements, including:
+Preserve individual RAW measurements, including:
 
 - Tool selection accuracy.
 - Argument correctness.
@@ -69,8 +66,6 @@ Preserve individual measurements, including:
 - System memory consumption.
 - CPU utilization.
 - Optional GPU utilization and VRAM usage.
-
-Do not hide all metrics behind a single composite score.
 
 ### Reproducibility
 
@@ -89,14 +84,9 @@ Preserve relevant metadata:
 - Quantization information.
 - Execution timestamps and raw measurements.
 
-Never silently change benchmark behavior without updating its version or documentation.
-
-
 ### Resource Measurement Principles
 
-PFCL specifically targets constrained hardware.
-
-Resource measurements must be trustworthy.
+PFCL specifically targets constrained hardware. Resource measurements must be trustworthy.
 
 - Distinguish process memory from total system memory.
 - Distinguish virtual memory from resident memory.
@@ -107,6 +97,3 @@ Resource measurements must be trustworthy.
 - Document measurement limitations.
 - Avoid introducing substantial profiling overhead.
 
-When measuring performance, account for profiling overhead where practical.
-
-Do not compare results from fundamentally different execution modes without identifying those differences.
