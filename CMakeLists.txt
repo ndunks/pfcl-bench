@@ -35,29 +35,81 @@ add_subdirectory(
 # GGUF inspector.
 add_executable(pfcl-inspect
     core/src/inspector/main.c
-    core/src/inspector/gguf.c
+    core/src/inspector/inspector.c
+    core/src/output/json_writer.c
+    core/src/output/terminal.c
 )
 
 target_include_directories(pfcl-inspect PRIVATE
     core/include
 )
 
+target_compile_options(pfcl-inspect PRIVATE
+    $<$<C_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
+    $<$<C_COMPILER_ID:MSVC>:/W4>
+)
+
 target_link_libraries(pfcl-inspect PRIVATE
     ggml
 )
 
-# Inference runner.
-add_executable(pfcl-run
-    core/src/runner/main.c
-    core/src/runner/model.c
-    core/src/runner/generation.c
-)
+option(PFCL_SANITIZERS "Build PFCL targets with address and undefined behavior sanitizers" OFF)
+if(PFCL_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(pfcl-inspect PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(pfcl-inspect PRIVATE -fsanitize=address,undefined)
+endif()
 
-target_include_directories(pfcl-run PRIVATE
-    core/include
-)
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(pfcl-gguf-fixture tests/gguf_fixture.cpp)
+    target_link_libraries(pfcl-gguf-fixture PRIVATE ggml)
 
-target_link_libraries(pfcl-run PRIVATE
-    llama
-)
+    add_executable(pfcl-inspector-unit
+        tests/unit_inspector.c
+        core/src/inspector/inspector.c
+        core/src/output/json_writer.c
+        core/src/output/terminal.c
+    )
+    target_include_directories(pfcl-inspector-unit PRIVATE core/include)
+    target_link_libraries(pfcl-inspector-unit PRIVATE ggml)
+
+    add_test(NAME inspector-unit COMMAND pfcl-inspector-unit)
+    add_test(NAME gguf-fixture
+        COMMAND pfcl-gguf-fixture "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf")
+    set_tests_properties(gguf-fixture PROPERTIES FIXTURES_SETUP PFCL_GGUF)
+    add_test(NAME inspector-json
+        COMMAND pfcl-inspect "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.gguf"
+            --format json --tensors --tokenizer --template --capabilities
+            --outfile "${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.json")
+    set_tests_properties(inspector-json PROPERTIES FIXTURES_REQUIRED PFCL_GGUF FIXTURES_SETUP PFCL_JSON)
+    add_test(NAME inspector-json-verify
+        COMMAND ${CMAKE_COMMAND}
+            -DJSON_FILE=${CMAKE_CURRENT_BINARY_DIR}/pfcl-test.json
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_json.cmake)
+    set_tests_properties(inspector-json-verify PROPERTIES FIXTURES_REQUIRED PFCL_JSON)
+    add_test(NAME inspector-invalid
+        COMMAND ${CMAKE_COMMAND}
+            -DINSPECTOR=$<TARGET_FILE:pfcl-inspect>
+            -DINPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/invalid.gguf
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid_input.cmake)
+    add_test(NAME inspector-empty-cli COMMAND pfcl-inspect --definitely-invalid)
+    set_tests_properties(inspector-empty-cli PROPERTIES WILL_FAIL TRUE)
+
+    if(DEFINED ENV{PFCL_MODEL})
+        add_test(NAME inspector-user-model
+            COMMAND pfcl-inspect "$ENV{PFCL_MODEL}" --format json
+            --outfile "${CMAKE_CURRENT_BINARY_DIR}/pfcl-user-model.json")
+    endif()
+endif()
+
+# Inference runner (added when its implementation is present).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/core/src/runner/main.c")
+    add_executable(pfcl-run
+        core/src/runner/main.c
+        core/src/runner/model.c
+        core/src/runner/generation.c
+    )
+    target_include_directories(pfcl-run PRIVATE core/include)
+    target_link_libraries(pfcl-run PRIVATE llama)
+endif()
 

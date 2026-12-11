@@ -175,7 +175,7 @@ PFCL is under active development. The architecture and specifications are being 
 | Component | Status |
 |---|---|
 | Project architecture | In development |
-| GGUF Inspector | Initial implementation phase |
+| GGUF Inspector | Available (`pfcl-inspect`) |
 | Benchmark dataset specification | Planned |
 | Native benchmark runner | Planned |
 | Tool-call validation | Planned |
@@ -225,9 +225,26 @@ cmake -S . -B build -G Ninja \
 cmake --build build --parallel
 ```
 
-The exact build targets and available commands will be documented as components become available.
+Run the GGUF inspector without loading model weights into inference memory:
 
-> Note: The project is in early development. Not all components described in this README are currently implemented.
+```bash
+./build/pfcl-inspect models/model.gguf
+./build/pfcl-inspect models/model.gguf --format json
+./build/pfcl-inspect models/model.gguf --tensors --tokenizer --template --capabilities
+./build/pfcl-inspect models/model.gguf --outfile model-info.json
+```
+
+See [docs/gguf-inspection-schema.md](docs/gguf-inspection-schema.md) for output semantics, integrity limitations, option combinations, and the versioned JSON schema.
+
+Run tests (a small real GGUF fixture is generated through the GGML writer):
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+To additionally inspect a local model during tests, set `PFCL_MODEL` while configuring. AddressSanitizer and UndefinedBehaviorSanitizer are available with `-DPFCL_SANITIZERS=ON` in a separate build directory.
+
+> Note: The project is in early development. Components described as planned in this README are not currently implemented.
 
 ---
 
