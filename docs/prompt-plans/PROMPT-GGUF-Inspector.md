@@ -59,27 +59,22 @@ Create an executable named `pfcl-inspect`.
 Expected CLI:
 
 ```bash
-pfcl-inspect inspect model.gguf
+pfcl-inspect model.gguf
 
-pfcl-inspect inspect model.gguf --summary
+pfcl-inspect model.gguf --format pretty
 
-pfcl-inspect inspect model.gguf --format json
+pfcl-inspect model.gguf --format json
 
-pfcl-inspect inspect model.gguf --format pretty
+pfcl-inspect model.gguf --outfile model-info.json
 
-pfcl-inspect inspect model.gguf --output model-info.json
+pfcl-inspect model.gguf --tensors
 
-pfcl-inspect inspect model.gguf --tensors
+pfcl-inspect model.gguf --tokenizer
 
-pfcl-inspect inspect model.gguf --tokenizer
+pfcl-inspect model.gguf --template
 
-pfcl-inspect inspect model.gguf --template
+pfcl-inspect model.gguf --capabilities
 
-pfcl-inspect inspect model.gguf --capabilities
-
-pfcl-inspect inspect model.gguf --verify
-
-pfcl-inspect inspect model.gguf --strict
 ```
 
 Support:
@@ -87,18 +82,16 @@ Support:
 - `--help`
 - `--version`
 - `--format json|pretty`
-- `--output FILE`
-- `--summary`
+- `--outfile FILE`
 - `--tensors`
 - `--tokenizer`
 - `--template`
 - `--capabilities`
-- `--verify`
-- `--strict`
+
 
 Define sensible combinations and document them.
 
-Default behavior should produce a useful human-readable summary.
+Default behavior should produce a useful human-readable summary in CLI (`--format pretty`).
 
 Errors should go to stderr. Successful JSON output should contain only JSON on stdout unless an output file is specified.
 
@@ -370,7 +363,7 @@ Use confidence labels:
 
 Keep the original template available in detailed output.
 
-### 6.9 Tool-Calling and Thinking Clues
+### Tool-Calling and Thinking Clues
 
 This module is particularly important for PFCL.
 
@@ -646,7 +639,7 @@ Requirements:
 
 Do not blindly copy old llama.cpp CMake options. Inspect the actual pinned version and use only supported options.
 
-## 12. Testing
+## Testing
 
 Create an automated test suite.
 
