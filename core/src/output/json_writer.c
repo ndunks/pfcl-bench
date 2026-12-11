@@ -1,4 +1,5 @@
 #include "pfcl/inspector.h"
+#include "pfcl/quantization.h"
 
 #include "ggml.h"
 #include "gguf.h"
@@ -370,6 +371,22 @@ static int json_tensor_list(FILE * stream, const struct pfcl_report * report, un
     return fputc(']', stream) == EOF ? -1 : 0;
 }
 
+static bool get_file_type(const struct pfcl_report * report, uint64_t * value) {
+    const int64_t id = find_key(report->gguf, "general.file_type");
+    if (id < 0) return false;
+    switch (gguf_get_kv_type(report->gguf, id)) {
+        case GGUF_TYPE_UINT8: *value = gguf_get_val_u8(report->gguf, id); return true;
+        case GGUF_TYPE_UINT16: *value = gguf_get_val_u16(report->gguf, id); return true;
+        case GGUF_TYPE_UINT32: *value = gguf_get_val_u32(report->gguf, id); return true;
+        case GGUF_TYPE_UINT64: *value = gguf_get_val_u64(report->gguf, id); return true;
+        case GGUF_TYPE_INT8: { const int8_t item = gguf_get_val_i8(report->gguf, id); if (item < 0) return false; *value = (uint64_t) item; return true; }
+        case GGUF_TYPE_INT16: { const int16_t item = gguf_get_val_i16(report->gguf, id); if (item < 0) return false; *value = (uint64_t) item; return true; }
+        case GGUF_TYPE_INT32: { const int32_t item = gguf_get_val_i32(report->gguf, id); if (item < 0) return false; *value = (uint64_t) item; return true; }
+        case GGUF_TYPE_INT64: { const int64_t item = gguf_get_val_i64(report->gguf, id); if (item < 0) return false; *value = (uint64_t) item; return true; }
+        default: return false;
+    }
+}
+
 static int json_quantization(FILE * stream, const struct pfcl_report * report, unsigned level) {
     uint64_t counts[GGML_TYPE_COUNT] = {0};
     uint64_t elements[GGML_TYPE_COUNT] = {0};
@@ -393,8 +410,13 @@ static int json_quantization(FILE * stream, const struct pfcl_report * report, u
         if (valid && !pfcl_add_u64(elements[type], element_count, &elements[type])) elements[type] = UINT64_MAX;
         if (!pfcl_add_u64(bytes[type], (uint64_t) gguf_get_tensor_size(report->gguf, index), &bytes[type])) bytes[type] = UINT64_MAX;
     }
+    uint64_t file_type = 0;
+    const bool file_type_available = get_file_type(report, &file_type);
     if (fputc('{', stream) == EOF || newline(stream, level + 1) != 0 ||
         json_key(stream, "file_type") != 0 || json_numeric_key(stream, report->gguf, "general.file_type") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "file_type_name") != 0 ||
+        json_string(stream, file_type_available ? pfcl_file_type_name(file_type) : NULL) != 0 ||
         fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
         json_key(stream, "quantization_version") != 0 || json_numeric_key(stream, report->gguf, "general.quantization_version") != 0 ||
         fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
@@ -411,9 +433,20 @@ static int json_quantization(FILE * stream, const struct pfcl_report * report, u
     bool first = true;
     for (int type = 0; type < GGML_TYPE_COUNT; ++type) {
         if (counts[type] == 0) continue;
+        const struct pfcl_quant_info quant = pfcl_quantization_info((enum ggml_type) type);
         if (fputs(first ? "" : ",", stream) == EOF || newline(stream, level + 2) != 0 ||
             fputc('{', stream) == EOF || newline(stream, level + 3) != 0 ||
             json_key(stream, "name") != 0 || json_string(stream, ggml_type_name((enum ggml_type) type)) != 0 ||
+            fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
+            json_key(stream, "nominal_bits_per_element") != 0 ||
+            fprintf(stream, "%d", quant.nominal_bits_per_element) < 0 ||
+            fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
+            json_key(stream, "storage_bits_per_element") != 0 ||
+            fprintf(stream, "%.6g", quant.storage_bits_per_element) < 0 ||
+            fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
+            json_key(stream, "block_size") != 0 || json_i64(stream, quant.block_size) != 0 ||
+            fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
+            json_key(stream, "block_bytes") != 0 || fprintf(stream, "%zu", quant.block_bytes) < 0 ||
             fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
             json_key(stream, "tensor_count") != 0 || json_number_u64(stream, counts[type]) != 0 ||
             fputs(",", stream) == EOF || newline(stream, level + 3) != 0 ||
@@ -425,6 +458,60 @@ static int json_quantization(FILE * stream, const struct pfcl_report * report, u
     }
     if (!first && newline(stream, level + 1) != 0) return -1;
     if (fputs("]", stream) == EOF || newline(stream, level) != 0 || fputc('}', stream) == EOF) return -1;
+    return 0;
+}
+
+static int json_memory_estimate(FILE * stream, const struct pfcl_report * report, unsigned level) {
+    const bool split_file = find_key(report->gguf, "split.no") >= 0 ||
+                            find_key(report->gguf, "split.count") >= 0;
+    uint64_t combined = 0;
+    const bool combined_available = !report->tensor_payload_bytes_overflow &&
+        report->kv_cache_estimate_available &&
+        pfcl_add_u64(report->tensor_payload_bytes, report->kv_cache_default_bytes, &combined);
+    if (fputc('{', stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "basis") != 0 || json_string(stream, "tensor_descriptors_plus_default_f16_kv_cache") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "weight_storage_bytes") != 0 ||
+        (report->tensor_payload_bytes_overflow ? (fputs("null", stream) == EOF ? -1 : 0) :
+         json_number_u64(stream, report->tensor_payload_bytes)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "weight_coverage") != 0 ||
+        json_string(stream, split_file ? "current_split_shard_only" : "single_file") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "kv_cache") != 0 || fputc('{', stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "method") != 0 || json_string(stream, "dense_f16_upper_bound") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "key_type") != 0 || json_string(stream, "f16") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "value_type") != 0 || json_string(stream, "f16") != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "default_context_tokens") != 0 ||
+        (report->kv_cache_estimate_available ? json_number_u64(stream,
+            report->model_context_tokens < 512 ? report->model_context_tokens : 512) :
+         (fputs("null", stream) == EOF ? -1 : 0)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "default_bytes") != 0 ||
+        (report->kv_cache_estimate_available ? json_number_u64(stream, report->kv_cache_default_bytes) :
+         (fputs("null", stream) == EOF ? -1 : 0)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "model_context_tokens") != 0 ||
+        (report->kv_cache_estimate_available ? json_number_u64(stream, report->model_context_tokens) :
+         (fputs("null", stream) == EOF ? -1 : 0)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 2) != 0 ||
+        json_key(stream, "model_context_bytes") != 0 ||
+        (report->kv_cache_estimate_available ? json_number_u64(stream, report->kv_cache_model_context_bytes) :
+         (fputs("null", stream) == EOF ? -1 : 0)) != 0 || newline(stream, level + 1) != 0 ||
+        fputc('}', stream) == EOF || fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "weights_plus_default_kv_bytes") != 0 ||
+        (combined_available ? json_number_u64(stream, combined) : (fputs("null", stream) == EOF ? -1 : 0)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "fully_offloaded_device_bytes") != 0 ||
+        (combined_available ? json_number_u64(stream, combined) : (fputs("null", stream) == EOF ? -1 : 0)) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "runtime_overhead_included") != 0 || json_bool(stream, false) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, level + 1) != 0 ||
+        json_key(stream, "offload_aware") != 0 || json_bool(stream, false) != 0 || newline(stream, level) != 0 ||
+        fputc('}', stream) == EOF) return -1;
     return 0;
 }
 
@@ -677,6 +764,8 @@ int pfcl_write_json(FILE * stream, const struct pfcl_report * report) {
         newline(stream, 1) != 0 || fputc('}', stream) == EOF ||
         fputs(",", stream) == EOF || newline(stream, 1) != 0 ||
         json_key(stream, "quantization") != 0 || json_quantization(stream, report, 1) != 0 ||
+        fputs(",", stream) == EOF || newline(stream, 1) != 0 ||
+        json_key(stream, "memory_estimate") != 0 || json_memory_estimate(stream, report, 1) != 0 ||
         fputs(",", stream) == EOF || newline(stream, 1) != 0 ||
         json_key(stream, "tensors") != 0 || fputc('{', stream) == EOF || newline(stream, 2) != 0 ||
         json_key(stream, "details_included") != 0 || json_bool(stream, report->options.tensors) != 0 ||

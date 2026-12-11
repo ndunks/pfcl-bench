@@ -1,4 +1,5 @@
 #include "pfcl/inspector.h"
+#include "pfcl/quantization.h"
 
 #include "ggml.h"
 #include "gguf.h"
@@ -43,15 +44,30 @@ static const char * tensor_role(const char * name) {
     return "unknown";
 }
 
+static int print_bytes(FILE * stream, uint64_t bytes) {
+    const double value = (double) bytes;
+    if (bytes >= UINT64_C(1073741824)) {
+        return fprintf(stream, "%.2f GiB (%" PRIu64 " bytes)", value / 1073741824.0, bytes) < 0 ? -1 : 0;
+    }
+    if (bytes >= UINT64_C(1048576)) {
+        return fprintf(stream, "%.2f MiB (%" PRIu64 " bytes)", value / 1048576.0, bytes) < 0 ? -1 : 0;
+    }
+    return fprintf(stream, "%.2f KiB (%" PRIu64 " bytes)", value / 1024.0, bytes) < 0 ? -1 : 0;
+}
+
 static int print_quantization(FILE * stream, const struct pfcl_report * report) {
     uint64_t counts[GGML_TYPE_COUNT] = {0};
     for (int64_t index = 0; index < gguf_get_n_tensors(report->gguf); ++index) {
         counts[gguf_get_tensor_type(report->gguf, index)]++;
     }
-    if (fprintf(stream, "Tensor types:\n") < 0) return -1;
+    if (fprintf(stream, "Quantization types:\n") < 0) return -1;
     for (int type = 0; type < GGML_TYPE_COUNT; ++type) {
-        if (counts[type] != 0 &&
-            fprintf(stream, "  %-12s %" PRIu64 " tensors\n", ggml_type_name((enum ggml_type) type), counts[type]) < 0) {
+        if (counts[type] == 0) continue;
+        const struct pfcl_quant_info quant = pfcl_quantization_info((enum ggml_type) type);
+        if (fprintf(stream, "  %-12s %4d-bit", ggml_type_name((enum ggml_type) type),
+                    quant.nominal_bits_per_element) < 0 ||
+            fprintf(stream, " (%g stored bits/element)  %" PRIu64 " tensors\n",
+                    quant.storage_bits_per_element, counts[type]) < 0) {
             return -1;
         }
     }
@@ -111,8 +127,42 @@ int pfcl_write_pretty(FILE * stream, const struct pfcl_report * report) {
     } else if (fprintf(stream, "  Tensor-derived elements: %" PRIu64 "\n", report->tensor_elements) < 0) return -1;
     if (fputs("  Note: tensor elements need not equal logical parameter count.\n\nQuantization\n", stream) == EOF ||
         print_quantization(stream, report) != 0) return -1;
-    if (!report->tensor_payload_bytes_overflow &&
-        fprintf(stream, "  Estimated payload: %" PRIu64 " bytes (without padding)\n", report->tensor_payload_bytes) < 0) return -1;
+    uint64_t file_type = 0;
+    if (scalar_numeric(gguf, "general.file_type", &file_type)) {
+        const char * file_type_name = pfcl_file_type_name(file_type);
+        if (fprintf(stream, "  File type: %s (code %" PRIu64 ")\n",
+                    file_type_name == NULL ? "unknown" : file_type_name, file_type) < 0) return -1;
+    }
+    if (!report->tensor_payload_bytes_overflow) {
+        if (fputs("  Estimated payload: ", stream) == EOF ||
+            print_bytes(stream, report->tensor_payload_bytes) != 0 ||
+            fputs(" (without padding)\n", stream) == EOF) return -1;
+    }
+
+    if (fputs("\nInference memory estimate\n", stream) == EOF) return -1;
+    if (!report->tensor_payload_bytes_overflow) {
+        const bool split_file = gguf_find_key(gguf, "split.no") >= 0 ||
+                                gguf_find_key(gguf, "split.count") >= 0;
+        if (fputs("  Weights: ", stream) == EOF ||
+            print_bytes(stream, report->tensor_payload_bytes) != 0 ||
+            fputs(split_file ? " (current shard only)\n" : " (tensor payload)\n", stream) == EOF) return -1;
+    }
+    if (report->kv_cache_estimate_available) {
+        const uint64_t default_context = report->model_context_tokens < 512 ?
+            report->model_context_tokens : 512;
+        uint64_t combined = 0;
+        const bool combined_available = !report->tensor_payload_bytes_overflow &&
+            pfcl_add_u64(report->tensor_payload_bytes, report->kv_cache_default_bytes, &combined);
+        if (fprintf(stream, "  KV cache, F16 K/V, default %" PRIu64 " tokens: ", default_context) < 0 ||
+            print_bytes(stream, report->kv_cache_default_bytes) != 0 || fputc('\n', stream) == EOF ||
+            fprintf(stream, "  KV cache, F16 K/V, model context %" PRIu64 " tokens: ",
+                    report->model_context_tokens) < 0 ||
+            print_bytes(stream, report->kv_cache_model_context_bytes) != 0 || fputc('\n', stream) == EOF ||
+            (combined_available && (fputs("  Weights + default KV (fully offloaded VRAM): ", stream) == EOF ||
+             print_bytes(stream, combined) != 0 || fputc('\n', stream) == EOF))) return -1;
+    } else if (fputs("  KV cache: unavailable (required architecture metadata missing or unsupported)\n", stream) == EOF) return -1;
+    if (fputs("  Excludes runtime, graph, scratch, and allocator overhead; VRAM depends on offload.\n",
+              stream) == EOF) return -1;
 
     const char * tokenizer = string_key(gguf, "tokenizer.ggml.model");
     const int64_t tokens = gguf_find_key(gguf, "tokenizer.ggml.tokens");

@@ -44,6 +44,10 @@ struct pfcl_report {
     bool tensor_elements_overflow;
     uint64_t tensor_payload_bytes;
     bool tensor_payload_bytes_overflow;
+    uint64_t kv_cache_default_bytes;
+    uint64_t kv_cache_model_context_bytes;
+    uint64_t model_context_tokens;
+    bool kv_cache_estimate_available;
     uint64_t declared_parameters;
     bool declared_parameters_available;
     bool payload_complete;

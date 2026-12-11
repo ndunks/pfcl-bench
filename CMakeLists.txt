@@ -36,6 +36,7 @@ add_subdirectory(
 add_executable(pfcl-inspect
     core/src/inspector/main.c
     core/src/inspector/inspector.c
+    core/src/inspector/quantization.c
     core/src/output/json_writer.c
     core/src/output/terminal.c
 )
@@ -67,6 +68,7 @@ if(BUILD_TESTING)
     add_executable(pfcl-inspector-unit
         tests/unit_inspector.c
         core/src/inspector/inspector.c
+        core/src/inspector/quantization.c
         core/src/output/json_writer.c
         core/src/output/terminal.c
     )

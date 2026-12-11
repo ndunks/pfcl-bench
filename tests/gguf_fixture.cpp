@@ -31,6 +31,7 @@ int main(int argc, char ** argv) {
     gguf_set_val_u32(gguf, "testarch.embedding_length", 4);
     gguf_set_val_u32(gguf, "testarch.block_count", 1);
     gguf_set_val_u32(gguf, "testarch.attention.head_count", 2);
+    gguf_set_val_u32(gguf, "testarch.attention.head_count_kv", 1);
     gguf_set_val_str(gguf, "tokenizer.ggml.model", "test-bpe");
     gguf_set_val_str(gguf, "tokenizer.ggml.pre", "default");
     const char * tokens[] = {"<unk>", "<bos>", "hello", "tool"};

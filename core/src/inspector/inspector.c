@@ -100,6 +100,82 @@ static void calculate_tensors(struct pfcl_report * report) {
     }
 }
 
+static bool get_metadata_u64(const struct gguf_context * gguf, const char * key, uint64_t * value) {
+    const int64_t id = gguf_find_key(gguf, key);
+    if (id < 0) return false;
+    switch (gguf_get_kv_type(gguf, id)) {
+        case GGUF_TYPE_UINT8: *value = gguf_get_val_u8(gguf, id); return true;
+        case GGUF_TYPE_UINT16: *value = gguf_get_val_u16(gguf, id); return true;
+        case GGUF_TYPE_UINT32: *value = gguf_get_val_u32(gguf, id); return true;
+        case GGUF_TYPE_UINT64: *value = gguf_get_val_u64(gguf, id); return true;
+        case GGUF_TYPE_INT8: { const int8_t item = gguf_get_val_i8(gguf, id); if (item >= 0) { *value = (uint64_t) item; return true; } return false; }
+        case GGUF_TYPE_INT16: { const int16_t item = gguf_get_val_i16(gguf, id); if (item >= 0) { *value = (uint64_t) item; return true; } return false; }
+        case GGUF_TYPE_INT32: { const int32_t item = gguf_get_val_i32(gguf, id); if (item >= 0) { *value = (uint64_t) item; return true; } return false; }
+        case GGUF_TYPE_INT64: { const int64_t item = gguf_get_val_i64(gguf, id); if (item >= 0) { *value = (uint64_t) item; return true; } return false; }
+        default: return false;
+    }
+}
+
+static bool get_architecture_u64(const struct gguf_context * gguf, const char * architecture,
+                                 const char * suffix, uint64_t * value) {
+    const size_t architecture_length = strlen(architecture);
+    const size_t suffix_length = strlen(suffix);
+    if (architecture_length > SIZE_MAX - suffix_length - 2) return false;
+    char * key = malloc(architecture_length + suffix_length + 2);
+    if (key == NULL) return false;
+    memcpy(key, architecture, architecture_length);
+    key[architecture_length] = '.';
+    memcpy(key + architecture_length + 1, suffix, suffix_length + 1);
+    const bool result = get_metadata_u64(gguf, key, value);
+    free(key);
+    return result;
+}
+
+static bool calculate_kv_cache(struct pfcl_report * report) {
+    const int64_t architecture_id = gguf_find_key(report->gguf, "general.architecture");
+    if (architecture_id < 0 || gguf_get_kv_type(report->gguf, architecture_id) != GGUF_TYPE_STRING) {
+        return true;
+    }
+    const char * architecture = gguf_get_val_str(report->gguf, architecture_id);
+    uint64_t layers;
+    uint64_t heads_kv;
+    uint64_t heads;
+    uint64_t embedding_length;
+    uint64_t key_length;
+    uint64_t value_length;
+    uint64_t context_length;
+    if (!get_architecture_u64(report->gguf, architecture, "block_count", &layers) || layers == 0 ||
+        !get_architecture_u64(report->gguf, architecture, "attention.head_count_kv", &heads_kv) ||
+        !get_architecture_u64(report->gguf, architecture, "context_length", &context_length) ||
+        context_length == 0) {
+        return true;
+    }
+    if (!get_architecture_u64(report->gguf, architecture, "attention.key_length", &key_length)) {
+        if (!get_architecture_u64(report->gguf, architecture, "embedding_length", &embedding_length) ||
+            !get_architecture_u64(report->gguf, architecture, "attention.head_count", &heads) ||
+            heads == 0 || embedding_length % heads != 0) return true;
+        key_length = embedding_length / heads;
+    }
+    if (!get_architecture_u64(report->gguf, architecture, "attention.value_length", &value_length)) {
+        value_length = key_length;
+    }
+    if (heads_kv == 0) return true;
+
+    uint64_t dimensions_per_head;
+    uint64_t dimensions_per_token;
+    uint64_t bytes_per_token;
+    if (!pfcl_add_u64(key_length, value_length, &dimensions_per_head) ||
+        !pfcl_mul_u64(heads_kv, dimensions_per_head, &dimensions_per_token) ||
+        !pfcl_mul_u64(dimensions_per_token, 2, &bytes_per_token) ||
+        !pfcl_mul_u64(bytes_per_token, layers, &bytes_per_token)) return true;
+    const uint64_t default_context = context_length < 512 ? context_length : 512;
+    if (!pfcl_mul_u64(bytes_per_token, default_context, &report->kv_cache_default_bytes) ||
+        !pfcl_mul_u64(bytes_per_token, context_length, &report->kv_cache_model_context_bytes)) return true;
+    report->model_context_tokens = context_length;
+    report->kv_cache_estimate_available = true;
+    return true;
+}
+
 static void check_payload_extent(struct pfcl_report * report) {
     const size_t offset = gguf_get_data_offset(report->gguf);
     const size_t alignment = gguf_get_alignment(report->gguf);
@@ -185,6 +261,7 @@ int pfcl_inspect_file(const struct pfcl_options * options, struct pfcl_report * 
 
     calculate_tensors(report);
     read_parameter_count(report->gguf, report);
+    calculate_kv_cache(report);
     check_payload_extent(report);
     return PFCL_EXIT_SUCCESS;
 }

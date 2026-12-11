@@ -36,7 +36,8 @@ Successful JSON on stdout contains only JSON. Diagnostics and errors go to stder
 - `model`: All metadata under `general.*`, keyed without the `general.` prefix.
 - `architecture`: `general.architecture` and all dynamically discovered architecture-prefixed metadata.
 - `parameters`: Metadata-declared, tensor-derived, and estimated parameter counts. These are deliberately separate.
-- `quantization`: Actual GGML tensor types, counts, element counts, and estimated storage bytes. It does not infer quantization from a filename.
+- `quantization`: Actual GGML tensor types, counts, element counts, and estimated storage bytes. Each type includes `nominal_bits_per_element`, derived from the GGML type name, and `storage_bits_per_element`, calculated from the official GGML block size and block byte size. Storage width includes quantization scales and other block metadata, so it can exceed the nominal width (for example, Q4_K is nominally 4-bit and stores 4.5 bits per tensor element). `file_type_name` maps the numeric `general.file_type` recipe to the pinned llama.cpp quantization vocabulary, including values such as `Q4_K_M`, `IQ2_M`, and `MXFP4_MOE`. It does not infer quantization from a filename.
+- `memory_estimate`: Descriptor-derived weight storage plus F16 K/V cache estimates. The default estimate uses the pinned llama.cpp runtime context default of 512 tokens, capped by the model context. A separate dense estimate uses the model's declared context length. Weights and KV cache are kept separate, and `weights_plus_default_kv_bytes` is also reported as a fully offloaded device/VRAM estimate.
 - `tensors`: Descriptor summaries and, with `--tensors`, one item for every tensor.
 - `tokenizer`: Tokenizer identifiers, vocabulary size, special IDs, type distribution, and completeness clues.
 - `chat_templates`: Template count, names/keys, approximate UTF-8 byte lengths, FNV-1a fingerprints, and detected text-pattern status. Content is present only with `--template`.
@@ -55,6 +56,8 @@ Unavailable scalar values are `null`. Known-empty collections are empty arrays o
 ## Integrity semantics
 
 A successful inspection means the official GGML reader parsed the header, metadata, and tensor descriptors. The reader checks duplicate metadata keys, duplicate tensor names, dimensions, type/block constraints, descriptor offsets, and size arithmetic. PFCL additionally checks that the file extent reaches the end implied by the tensor descriptors.
+
+Memory estimates are not allocation measurements. Weight memory is the sum of tensor storage sizes and excludes GGUF metadata, alignment gaps, runtime graph buffers, temporary scratch, quantization workspaces, and allocator padding. KV cache assumes F16 K and V and a dense upper bound across all declared layers. Sliding-window attention, shared K/V layers, recurrent state, quantized KV cache, and backend-specific layouts can reduce or change actual use. CPU-only use should treat the combined value as a lower bound on resident model memory; full GPU offload may use approximately the combined value in VRAM, plus omitted runtime overhead. Device placement is not detected by this static tool.
 
 The inspector does not read tensor payload bytes and does not compute a cryptographic file hash. Therefore `tensor_payload_integrity_verified` and `cryptographic_hash_computed` remain `false`. A large file can be malformed at the payload level yet still have valid descriptors; this tool does not claim otherwise.
 
@@ -106,13 +109,33 @@ This abbreviated realistic output illustrates the schema:
     "estimated": null
   },
   "quantization": {
+    "file_type": 1,
+    "file_type_name": "F16",
     "quantized_tensor_count": 1,
     "non_quantized_tensor_count": 1,
     "payload_bytes_without_padding": 132,
     "types": [
-      {"name": "f32", "tensor_count": 1, "element_count": 16, "storage_bytes": 64},
-      {"name": "q8_0", "tensor_count": 1, "element_count": 64, "storage_bytes": 68}
+      {"name": "f32", "nominal_bits_per_element": 32, "storage_bits_per_element": 32, "block_size": 1, "block_bytes": 4, "tensor_count": 1, "element_count": 16, "storage_bytes": 64},
+      {"name": "q8_0", "nominal_bits_per_element": 8, "storage_bits_per_element": 8.5, "block_size": 32, "block_bytes": 34, "tensor_count": 1, "element_count": 64, "storage_bytes": 68}
     ]
+  },
+  "memory_estimate": {
+    "basis": "tensor_descriptors_plus_default_f16_kv_cache",
+    "weight_storage_bytes": 132,
+    "weight_coverage": "single_file",
+    "kv_cache": {
+      "method": "dense_f16_upper_bound",
+      "key_type": "f16",
+      "value_type": "f16",
+      "default_context_tokens": 512,
+      "default_bytes": 4096,
+      "model_context_tokens": 2048,
+      "model_context_bytes": 16384
+    },
+    "weights_plus_default_kv_bytes": 4228,
+    "fully_offloaded_device_bytes": 4228,
+    "runtime_overhead_included": false,
+    "offload_aware": false
   },
   "tokenizer": {
     "model": "test-bpe",
